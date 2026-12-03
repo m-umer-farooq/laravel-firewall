@@ -1,0 +1,57 @@
+{
+    "name": "m-umer-farooq/laravel-firewall",
+    "description": "Web application firewall for Laravel 10-13: SQLi/XSS/LFI/RCE detection, IP blacklist/whitelist, country blocking, CSRF and bot protection, rate limiting, brute-force protection, intrusion detection, notifications and an admin dashboard.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "laravel",
+        "firewall",
+        "waf",
+        "security",
+        "ip-blocking",
+        "rate-limiting",
+        "brute-force",
+        "csrf",
+        "intrusion-detection"
+    ],
+    "require": {
+        "php": "^8.1",
+        "guzzlehttp/guzzle": "^7.2|^8.0",
+        "laravel/framework": "^10.0|^11.0|^12.0|^13.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^8.0|^9.0|^10.0|^11.0",
+        "phpunit/phpunit": "^10.5|^11.0|^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Shieldwall\\Firewall\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Shieldwall\\Firewall\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Shieldwall\\Firewall\\FirewallServiceProvider"
+            ],
+            "aliases": {
+                "Firewall": "Shieldwall\\Firewall\\Facades\\Firewall"
+            }
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "suggest": {
+        "geoip2/geoip2": "Country blocking without a CDN header, using a local MaxMind GeoLite2 database"
+    }
+}
