@@ -20,6 +20,15 @@ use Shieldwall\Firewall\Guards\RceGuard;
 use Shieldwall\Firewall\Guards\SqlInjectionGuard;
 use Shieldwall\Firewall\Guards\UrlGuard;
 use Shieldwall\Firewall\Guards\XssGuard;
+use Shieldwall\Firewall\Guards\AccountLockoutGuard;
+use Shieldwall\Firewall\Guards\HoneypotGuard;
+use Shieldwall\Firewall\Guards\NoSqlInjectionGuard;
+use Shieldwall\Firewall\Guards\SsrfGuard;
+use Shieldwall\Firewall\Guards\SstiGuard;
+use Shieldwall\Firewall\Guards\ThreatIntelGuard;
+use Shieldwall\Firewall\Guards\XxeGuard;
+use Shieldwall\Firewall\Support\Challenge;
+use Shieldwall\Firewall\Support\Metrics;
 use Shieldwall\Firewall\Models\FirewallIp;
 use Shieldwall\Firewall\Models\FirewallLog;
 use Shieldwall\Firewall\Support\CacheStore;
@@ -38,15 +47,22 @@ class Firewall
      */
     public const GUARDS = [
         CountryGuard::class,
+        ThreatIntelGuard::class,
         BotGuard::class,
+        HoneypotGuard::class,
         UrlGuard::class,
         CsrfGuard::class,
         RateLimitGuard::class,
+        AccountLockoutGuard::class,
         SqlInjectionGuard::class,
         XssGuard::class,
         LfiGuard::class,
         RceGuard::class,
         PhpInjectionGuard::class,
+        NoSqlInjectionGuard::class,
+        SsrfGuard::class,
+        SstiGuard::class,
+        XxeGuard::class,
     ];
 
     /**
@@ -122,7 +138,14 @@ class Firewall
             return $this->blockedResponse($request, $violation);
         }
 
-        $onDashboard = $this->isDashboardRequest($request);
+        $onDashboard = $this->isDashboardRequest($request) || $this->isInternalRequest($request);
+        $challenge = $this->challenge();
+
+        // "Under attack" mode: every browser must pass the proof-of-work
+        // challenge before reaching the app.
+        if (! $onDashboard && $challenge->challengesEveryone() && $challenge->canChallenge($request) && ! $challenge->hasClearance($request)) {
+            return $challenge->response($request);
+        }
 
         foreach ($this->guards() as $guard) {
             if ($onDashboard && $guard instanceof PatternGuard) {
@@ -137,18 +160,69 @@ class Firewall
                 continue;
             }
 
-            $blocking = $this->settings->get('mode', 'block') !== 'monitor';
-
-            $this->report($request, $violation, $blocking);
-
-            if ($blocking && $violation->countsTowardAutoBlock) {
-                $this->trackForAutoBlock($ip, $violation);
+            // A visitor who already solved the challenge is let through
+            // the guards that are configured to challenge instead of block.
+            if ($challenge->appliesTo($violation) && ($challenge->hasClearance($request) || $challenge->isVerifyRequest($request))) {
+                continue;
             }
 
-            return $blocking ? $this->blockedResponse($request, $violation) : null;
+            return $this->handleViolation($request, $violation);
         }
 
         return null;
+    }
+
+    /**
+     * Log a violation and decide what to do with the request: block it,
+     * show the challenge page, or (monitor mode) let it through.
+     */
+    public function handleViolation(Request $request, Violation $violation): ?Response
+    {
+        $blocking = $this->settings->get('mode', 'block') !== 'monitor';
+        $challenge = $this->challenge();
+
+        if ($blocking && $challenge->appliesTo($violation) && $challenge->canChallenge($request)) {
+            $this->report($request, $violation->with([
+                'description' => Str::limit($violation->description.' (challenged)', 250, ''),
+                'countsTowardAutoBlock' => false,
+            ]), false);
+
+            return $challenge->response($request);
+        }
+
+        $this->report($request, $violation, $blocking);
+
+        if ($blocking && $violation->instantBan) {
+            $this->autoBlock((string) $request->ip(), 'Honeypot: '.$violation->description);
+        } elseif ($blocking && $violation->countsTowardAutoBlock) {
+            $this->trackForAutoBlock((string) $request->ip(), $violation);
+        }
+
+        return $blocking ? $this->blockedResponse($request, $violation) : null;
+    }
+
+    public function challenge(): Challenge
+    {
+        return $this->container->make(Challenge::class);
+    }
+
+    /**
+     * Endpoints served by the package itself (challenge verification,
+     * metrics). IP rules apply to them, attack-pattern guards don't.
+     */
+    public function isInternalRequest(Request $request): bool
+    {
+        $paths = [];
+
+        if ($this->settings->enabled('challenge.enabled')) {
+            $paths[] = trim((string) config('firewall.challenge.path', '_firewall/challenge'), '/');
+        }
+
+        if (config('firewall.metrics.enabled')) {
+            $paths[] = trim((string) config('firewall.metrics.path', 'firewall-metrics'), '/');
+        }
+
+        return $paths !== [] && $request->is(...$paths);
     }
 
     /**
@@ -157,7 +231,7 @@ class Firewall
      */
     public function inspectResponse(Request $request, Response $response): void
     {
-        if (! $this->settings->enabled('enabled') || $this->shouldSkip($request) || $this->isDashboardRequest($request)) {
+        if (! $this->settings->enabled('enabled') || $this->shouldSkip($request) || $this->isDashboardRequest($request) || $this->isInternalRequest($request)) {
             return;
         }
 
@@ -213,6 +287,8 @@ class Firewall
      */
     public function report(Request $request, Violation $violation, bool $blocked): void
     {
+        Metrics::increment($violation->type, $blocked);
+
         if ($violation->shouldLog) {
             $this->log($request, $violation, $blocked);
         }

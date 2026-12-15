@@ -2,6 +2,7 @@
 
 namespace Shieldwall\Firewall\Http\Controllers;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -9,21 +10,15 @@ use Illuminate\View\View;
 use Shieldwall\Firewall\Firewall;
 use Shieldwall\Firewall\Models\FirewallLog;
 use Shieldwall\Firewall\Support\IpMatcher;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class LogController extends Controller
 {
     public function index(Request $request, Firewall $firewall): View
     {
-        $filters = [
-            'ip' => trim((string) $request->query('ip', '')),
-            'type' => (string) $request->query('type', ''),
-            'blocked' => (string) $request->query('blocked', ''),
-        ];
+        $filters = $this->filters($request);
 
-        $logs = FirewallLog::query()
-            ->when($filters['ip'] !== '', fn ($q) => $q->where('ip', 'like', $filters['ip'].'%'))
-            ->when($filters['type'] !== '', fn ($q) => $q->where('type', $filters['type']))
-            ->when($filters['blocked'] !== '', fn ($q) => $q->where('blocked', $filters['blocked'] === '1'))
+        $logs = $this->filtered($filters)
             ->latest('id')
             ->paginate(25)
             ->withQueryString();
@@ -34,6 +29,49 @@ class LogController extends Controller
             'types' => FirewallLog::query()->distinct()->orderBy('type')->pluck('type'),
             'ips' => $firewall->ips(),
         ]);
+    }
+
+    /**
+     * Download the (filtered) event log as CSV.
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        $query = $this->filtered($this->filters($request));
+        $columns = ['id', 'created_at', 'ip', 'country', 'type', 'blocked', 'method', 'url', 'field', 'payload', 'description', 'user_agent', 'user_id'];
+
+        return response()->streamDownload(function () use ($query, $columns) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, $columns, ',', '"', '\\');
+
+            $query->lazyByIdDesc(1000, 'id')->each(function (FirewallLog $log) use ($out, $columns) {
+                fputcsv($out, array_map(function ($column) use ($log) {
+                    $value = $column === 'created_at' ? $log->created_at?->toIso8601String() : $log->{$column};
+                    $value = is_bool($value) ? (int) $value : (string) $value;
+
+                    // Stop spreadsheet apps from evaluating attacker-controlled formulas.
+                    return preg_match('/^[=+\-@\t\r]/', $value) ? "'".$value : $value;
+                }, $columns), ',', '"', '\\');
+            });
+
+            fclose($out);
+        }, 'firewall-events-'.now()->format('Y-m-d-His').'.csv', ['Content-Type' => 'text/csv; charset=utf-8']);
+    }
+
+    protected function filters(Request $request): array
+    {
+        return [
+            'ip' => trim((string) $request->query('ip', '')),
+            'type' => (string) $request->query('type', ''),
+            'blocked' => (string) $request->query('blocked', ''),
+        ];
+    }
+
+    protected function filtered(array $filters): Builder
+    {
+        return FirewallLog::query()
+            ->when($filters['ip'] !== '', fn ($q) => $q->where('ip', 'like', $filters['ip'].'%'))
+            ->when($filters['type'] !== '', fn ($q) => $q->where('type', $filters['type']))
+            ->when($filters['blocked'] !== '', fn ($q) => $q->where('blocked', $filters['blocked'] === '1'));
     }
 
     public function show(int $id, Firewall $firewall): View

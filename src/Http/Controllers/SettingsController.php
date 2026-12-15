@@ -24,6 +24,7 @@ class SettingsController extends Controller
             'staticAdminIps' => (array) config('firewall.admin.static_ips', []),
             'currentIp' => $request->ip(),
             'geoipConfigured' => (string) config('firewall.guards.country.maxmind_database') !== '',
+            'feeds' => app(\Shieldwall\Firewall\Support\ThreatFeeds::class)->status(),
         ]);
     }
 
@@ -45,6 +46,7 @@ class SettingsController extends Controller
 
         $rules['s.guards.country.header'] = ['required', 'string', 'max:100', 'regex:/^[A-Za-z0-9-]+$/'];
         $rules['s.notifications.webhook_url'] = ['nullable', 'url', 'starts_with:https://', 'max:1000'];
+        $rules['s.headers.csp'] = ['nullable', 'string', 'max:8000'];
 
         $validated = $request->validate($rules, [], $this->attributeNames());
 
@@ -67,6 +69,18 @@ class SettingsController extends Controller
         foreach (Settings::toList($values['notifications.mail'] ?? '') as $email) {
             if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 return $this->fail('s.notifications.mail', "\"{$email}\" is not a valid e-mail address.");
+            }
+        }
+
+        // Header values can't contain line breaks.
+        if (isset($values['headers.csp'])) {
+            $values['headers.csp'] = trim((string) preg_replace('/\s+/', ' ', (string) $values['headers.csp']));
+        }
+
+        $guardKeys = array_map(fn ($guard) => $guard->key(), app(\Shieldwall\Firewall\Firewall::class)->guards());
+        foreach (Settings::toList($values['challenge.guards'] ?? '') as $key) {
+            if (! in_array($key, $guardKeys, true)) {
+                return $this->fail('s.challenge.guards', "\"{$key}\" is not a guard. Use one of: ".implode(', ', $guardKeys).'.');
             }
         }
 

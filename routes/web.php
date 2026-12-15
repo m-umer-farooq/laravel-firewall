@@ -15,9 +15,12 @@ Route::post('/settings/test-notification', [SettingsController::class, 'testNoti
 
 Route::get('/ips', [IpController::class, 'index'])->name('ips.index');
 Route::post('/ips', [IpController::class, 'store'])->name('ips.store');
+Route::get('/ips/export', [IpController::class, 'export'])->name('ips.export');
+Route::post('/ips/import', [IpController::class, 'import'])->name('ips.import');
 Route::delete('/ips/{id}', [IpController::class, 'destroy'])->whereNumber('id')->name('ips.destroy');
 
 Route::get('/logs', [LogController::class, 'index'])->name('logs.index');
+Route::get('/logs/export', [LogController::class, 'export'])->name('logs.export');
 Route::get('/logs/{id}', [LogController::class, 'show'])->whereNumber('id')->name('logs.show');
 Route::post('/logs/{id}/block', [LogController::class, 'block'])->whereNumber('id')->name('logs.block');
 Route::delete('/logs', [LogController::class, 'clear'])->name('logs.clear');
