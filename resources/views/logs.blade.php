@@ -9,6 +9,7 @@
             <p>Every request the firewall flagged, newest first.</p>
         </div>
         <div class="actions">
+            <a class="btn" href="{{ route('firewall.logs.export', array_filter($filters, fn ($v) => $v !== '')) }}">Export CSV</a>
             <form class="inline" method="POST" action="{{ route('firewall.logs.clear') }}" onsubmit="return confirm('Delete log entries older than the retention period?')">
                 @csrf @method('DELETE')
                 <input type="hidden" name="scope" value="expired">

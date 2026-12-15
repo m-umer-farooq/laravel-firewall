@@ -10,6 +10,15 @@ A web application firewall (WAF) for **Laravel 10, 11, 12 and 13**. It comes as 
 | **SQL injection protection** | UNION SELECT, tautologies (`' OR '1'='1`), stacked queries, time-based blind injection, schema probing |
 | **XSS protection** | Script tags, inline event handlers, `javascript:` URIs, dangerous tags, DOM manipulation |
 | **More attack detection** | Path traversal and file inclusion, shell command injection, PHP code and object injection, Log4Shell-style lookups |
+| **NoSQL, SSRF, SSTI and XXE protection** | MongoDB operator injection (`password[$ne]=x`), URLs aimed at localhost, private networks or cloud metadata, template injection (`{{7*7}}`, Jinja, Twig, SpEL, Freemarker), XML external entities in form input and raw XML bodies |
+| **Honeypots** | Trap URLs that ban an IP on the first hit, and a `@firewallHoneypot` Blade directive that adds a hidden field plus a signed timestamp to catch form bots |
+| **Threat intelligence feeds** | Tor exit nodes, Spamhaus DROP, AbuseIPDB and any custom IP list, compiled into a fast lookup index |
+| **Browser challenge** | A proof-of-work page instead of a hard 403 for suspicious-but-maybe-human traffic, plus an "under attack" mode that challenges every visitor |
+| **Account lockout** | Locks an e-mail/username after repeated failed logins from any number of IPs, which stops botnets and credential stuffing |
+| **Security headers** | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, HSTS and an optional Content-Security-Policy, never overriding what your app sets |
+| **Prometheus metrics** | A token-protected `/firewall-metrics` endpoint with event counters, recent events, IP rules and feed sizes |
+| **Cloudflare edge sync** | Mirrors the blacklist to Cloudflare IP Access Rules, so banned IPs are stopped before they reach your server |
+| **Import / export** | Move IP rules and dashboard settings between environments as JSON, and download the event log as CSV |
 | **CSRF protection** | On top of Laravel's CSRF token: blocks cross-site POST, PUT, PATCH and DELETE (Origin / Sec-Fetch-Site) and logs token mismatches (419) |
 | **Intrusion detection** | Logs every violation, and detects scanners by their burst of 404s |
 | **IP blacklist / whitelist** | Exact IPs, CIDR ranges (IPv4 and IPv6) and wildcards, permanent or temporary, from the dashboard, the CLI or code |
@@ -190,6 +199,119 @@ Fields that legitimately contain HTML or code, such as a WYSIWYG body, can be ex
 
 To check new rules on a live site without blocking anyone, run in **monitor mode** for a while and review the **Events** page.
 
+### NoSQL, SSRF, template injection and XXE
+
+Four more attack-pattern guards are on by default and work like the SQLi and XSS guards:
+
+- **NoSQL injection** catches MongoDB-style operators such as `user[$ne]=1` or `{"password": {"$gt": ""}}`. Operator keys are checked even inside ignored fields like `password`, because that's exactly where the classic login bypass goes.
+- **SSRF** only looks at values that are URLs. It flags URLs pointing at loopback, private ranges, link-local and cloud metadata addresses (`169.254.169.254`, `metadata.google.internal`), obfuscated forms like `http://2130706433/`, rebinding domains like `*.nip.io`, and schemes such as `gopher://` and `dict://`. An app that legitimately accepts internal URLs (for example a self-hosted webhook tester) should add that field to the ignored fields.
+- **Template injection** flags `{{7*7}}`-style probes and sandbox escapes for Jinja, Twig, Spring EL, Freemarker, ERB and Razor. A plain `{{ name }}` placeholder is fine.
+- **XXE** flags external entities, external DTDs, XInclude and entity-expansion bombs, in form input and in raw XML request bodies (which Laravel doesn't parse).
+
+### Honeypots
+
+Two kinds of trap, both on by default:
+
+**Trap URLs.** Paths in `guards.honeypot.paths` (`phpinfo.php`, `server-status`, `shell.php` and so on) are never opened by real visitors, so the first request bans the IP using the auto-block duration and escalation. Don't list a page your app actually serves.
+
+**Form honeypots.** Add the directive inside any form:
+
+```blade
+<form method="POST" action="/contact">
+    @csrf
+    @firewallHoneypot
+    ...
+</form>
+```
+
+It renders a visually hidden text field that only bots fill in, and an encrypted timestamp. A submission with the field filled, a tampered timestamp, or posted less than `min_seconds` (2) after the form was rendered is blocked. Forms without the directive are unaffected. To also reject bots that strip unknown fields, add the route middleware:
+
+```php
+Route::post('/contact', ContactController::class)->middleware('firewall.honeypot');
+```
+
+### Threat intelligence feeds
+
+```bash
+php artisan firewall:sync-feeds
+```
+
+downloads the feeds in `guards.threat_intel.feeds` and compiles them into one index in your cache store: exact IPs in a hash map, CIDR ranges merged and binary-searched. A lookup takes microseconds even with tens of thousands of entries. Then turn on **Settings → Threat feeds**. Out of the box:
+
+| Feed | Source | Notes |
+|---|---|---|
+| `tor` | Tor Project bulk exit list | Consider challenging instead of blocking Tor (see below) |
+| `spamhaus_drop`, `spamhaus_drop_v6` | Spamhaus DROP (JSON) | Hijacked and criminal netblocks. Spamhaus asks for at most one download per hour |
+| `abuseipdb` | AbuseIPDB blacklist | Enabled when `ABUSEIPDB_API_KEY` is set. Confidence 90+ by default |
+
+Any URL that serves one IP or CIDR per line (with `#` or `;` comments), JSON lines, or a JSON array with `ip`/`cidr` keys works as a custom feed:
+
+```php
+'feeds' => [
+    'my_list' => ['url' => 'https://example.com/blocklist.txt', 'headers' => ['Authorization' => 'Bearer ...']],
+],
+```
+
+A feed that fails to download keeps its previous copy. Feed hits are logged as `threat_intel` and never escalate to a ban. Because the index lives in the cache store, all servers share it when you use Redis or a database cache, and `php artisan cache:clear` empties it until the next sync.
+
+### Browser challenge
+
+Hard-blocking a whole country or all of Tor also blocks real people. With **Settings → Browser challenge** on, the guards listed in `challenge.guards` (default: `threat_intel` and `country`) show a "Checking your browser" page instead. The page has the browser find a SHA-256 proof of work (difficulty 18 takes about half a second on a phone), then sets a signed `firewall_clearance` cookie bound to the IP and user agent for `clearance_minutes`. Scripts without JavaScript never get through, and each attempt costs a bot CPU time.
+
+- Only page loads (GET, not JSON or AJAX) are challenged. API calls and form posts from those visitors are still blocked outright.
+- Forged, expired, replayed and too-easy solutions are rejected and logged as `challenge`.
+- **Under attack mode** challenges every browser page load. Turn it on during a flood and off afterwards.
+- The verification endpoint is `POST /_firewall/challenge` (`challenge.path`). It needs no session or CSRF token.
+- `crypto.subtle` only exists on HTTPS pages (and `localhost`), so the challenge needs HTTPS in production.
+- Adding `rate_limit` to the list is possible, but a visitor with a clearance cookie then skips the rate limit, so keep the clearance short if you do.
+
+### Account lockout
+
+Per-IP brute-force protection can't stop a botnet that tries each password from a different IP. Account lockout counts failed logins per e-mail or username (the `fields` option) across all IPs. After 20 failures in 15 minutes, login POSTs for that account (to the `paths`, default `login`) get HTTP 429 with `Retry-After` for 30 minutes. A successful login resets the counter, and `php artisan firewall:unlock-account jane@example.com` lifts a lock.
+
+A lockout never bans an IP, because the person behind it may be the account owner. It does mean an attacker can keep a known account locked, which is the usual trade-off; raise `max_attempts` if that matters more to you.
+
+### Security headers
+
+On by default, for every response that passes through the firewall: `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security` (HTTPS only), and `X-Powered-By` is removed. Headers your app sets itself always win. Add `Permissions-Policy`, `Cross-Origin-Opener-Policy` or anything else under `headers.values`, and set a Content-Security-Policy from the dashboard or `FIREWALL_CSP`. Use **report-only** mode to try a new policy first.
+
+If your app is embedded in iframes on other sites, set `'X-Frame-Options' => null`.
+
+### Prometheus metrics
+
+```dotenv
+FIREWALL_METRICS=true
+FIREWALL_METRICS_TOKEN=a-long-random-string
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: laravel-firewall
+    metrics_path: /firewall-metrics
+    authorization:
+      credentials: a-long-random-string
+    static_configs:
+      - targets: ['app.example.com']
+```
+
+Without the token (or an IP in `metrics.allowed_ips`) the endpoint answers 404. It exposes `firewall_up`, `firewall_events_total{type,action}` (counters kept in the cache store), `firewall_events_last_24h{type}`, `firewall_ip_rules{list,source}` and `firewall_threat_feed_entries{feed}`.
+
+### Cloudflare edge sync
+
+```dotenv
+FIREWALL_CLOUDFLARE_ENABLED=true
+FIREWALL_CLOUDFLARE_TOKEN=...      # needs "Firewall Services: Edit" on the zone
+FIREWALL_CLOUDFLARE_ZONE_ID=...    # or FIREWALL_CLOUDFLARE_ACCOUNT_ID for all zones
+```
+
+Each new block is pushed to Cloudflare IP Access Rules right away (queued when you run a worker), so the attacker is stopped at the edge. Schedule `firewall:cloudflare-sync` to remove unblocked and expired IPs and to catch anything that failed. Only rules whose notes start with `[shieldwall]` are touched, so rules you created by hand are safe. Cloudflare accepts single IPs and IPv4 `/16` and `/24` (IPv6 `/32`, `/48`, `/64`) ranges; wildcards like `203.0.113.*` are converted, and other ranges are listed as skipped. Set `cloudflare.mode` to `managed_challenge` to challenge at the edge instead of blocking.
+
+### Import, export and CSV
+
+- **IP rules → Export rules & settings** downloads a JSON file with every active IP rule and dashboard setting; **Import** loads one (the CLI equivalents are `firewall:export` and `firewall:import`, with `--replace` and `--without-settings`). An import never locks out the admin who runs it.
+- **Events → Export CSV** downloads the event log with the current filters. Values that start with `=`, `+`, `-` or `@` are prefixed with `'` so attack payloads can't run as spreadsheet formulas.
+
 ### Running only on some routes
 
 ```php
@@ -206,9 +328,13 @@ Note that in this mode, requests that don't match a route (404s) aren't inspecte
 1. Firewall disabled, or path in `skip_paths`: **allowed**
 2. IP whitelisted: **allowed** (no further checks)
 3. IP blacklisted: **blocked** (even in monitor mode)
-4. Guards run in order: country, bots, URL, CSRF, rate limit, SQLi, XSS, LFI, RCE, PHP. The attack guards also scan the User-Agent and Referer headers. The first violation is logged and, in block mode, the request gets 403 (or 429 for a rate limit).
-5. Each violation (except rate limits and CSRF token mismatches) counts toward **auto-block**. With the defaults, 5 violations in 5 minutes means a 60-minute ban, and the 3rd ban is permanent.
-6. After your app responds, the firewall checks for 404 bursts (scanners) and 419s (CSRF token mismatches).
+4. In "under attack" mode, a browser without a clearance cookie gets the challenge page.
+5. Guards run in order: country, threat feeds, bots, honeypot, URL, CSRF, rate limit, account lockout, SQLi, XSS, LFI, RCE, PHP, NoSQL, SSRF, SSTI, XXE. The attack guards also scan the User-Agent and Referer headers. The first violation is logged and, in block mode, the request gets 403 (or 429 for a rate limit).
+   Guards listed under `challenge.guards` show the challenge page instead (page loads only), and are skipped for visitors with a valid clearance cookie.
+6. Each violation (except rate limits, threat-feed hits, account lockouts and CSRF token mismatches) counts toward **auto-block**. Honeypot trap URLs ban right away. With the defaults, 5 violations in 5 minutes means a 60-minute ban, and the 3rd ban is permanent.
+7. After your app responds, the firewall checks for 404 bursts (scanners) and 419s (CSRF token mismatches).
+
+8. Security headers are added to the response, blocked or not.
 
 Requests to the dashboard skip the attack-pattern guards so you can save settings containing patterns, but IP rules still apply to them.
 
@@ -224,14 +350,21 @@ php artisan firewall:whitelist 10.0.0.0/8
 php artisan firewall:whitelist 10.0.0.0/8 --remove
 php artisan firewall:prune                             # delete old events + long-expired rules
 php artisan firewall:reset-settings                    # drop dashboard overrides (or one key)
+php artisan firewall:sync-feeds                        # download threat intelligence feeds
+php artisan firewall:cloudflare-sync                   # mirror the blacklist to Cloudflare
+php artisan firewall:unlock-account jane@example.com   # lift an account lockout
+php artisan firewall:export rules.json                 # IP rules + dashboard settings as JSON
+php artisan firewall:import rules.json --replace       # ...and back
 ```
 
-Schedule pruning in `routes/console.php`:
+Schedule the maintenance commands in `routes/console.php`:
 
 ```php
 use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('firewall:prune')->daily();
+Schedule::command('firewall:sync-feeds')->hourly();          // if you use threat feeds
+Schedule::command('firewall:cloudflare-sync')->everyFiveMinutes(); // if you use Cloudflare sync
 ```
 
 ## Using it from code
@@ -306,7 +439,7 @@ composer install
 composer test
 ```
 
-The suite has 164 tests on Orchestra Testbench. It passes on Laravel 10, 11, 12 and 13, and covers every guard, including false-positive checks on ordinary text and real browser headers. It also covers IP matching, escalation, the admin allowlist, CSRF, scan detection, notifications, the dashboard and the commands.
+The suite has 249 tests on Orchestra Testbench, and GitHub Actions runs it on every supported PHP and Laravel combination. It passes on Laravel 10, 11, 12 and 13, and covers every guard, including false-positive checks on ordinary text and real browser headers. It also covers IP matching, escalation, the admin allowlist, CSRF, scan detection, honeypots, threat feeds, the browser challenge, account lockout, security headers, metrics, Cloudflare sync, import/export, notifications, the dashboard and the commands.
 
 ## Limits worth knowing
 

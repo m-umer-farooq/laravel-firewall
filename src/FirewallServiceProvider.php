@@ -44,6 +44,11 @@ class FirewallServiceProvider extends ServiceProvider
         $this->app->scoped(AdminAccess::class);
         $this->app->scoped(Notifier::class);
         $this->app->singleton(CountryResolver::class);
+        $this->app->scoped(Support\Challenge::class);
+        $this->app->scoped(Support\SecurityHeaders::class);
+        $this->app->scoped(Support\AccountLockout::class);
+        $this->app->singleton(Support\ThreatFeeds::class);
+        $this->app->singleton(Support\Cloudflare::class);
     }
 
     public function boot(): void
@@ -59,8 +64,11 @@ class FirewallServiceProvider extends ServiceProvider
         $this->registerMiddleware();
         $this->registerRoutes();
         $this->registerGate();
+        $this->registerBladeDirectives();
 
         Event::listen(Failed::class, RecordFailedLogin::class);
+        Event::listen(\Illuminate\Auth\Events\Login::class, Listeners\ClearAccountFailures::class);
+        Event::listen(IpBlocked::class, Listeners\SyncBlockToCloudflare::class);
         Event::listen(IpBlocked::class, [SendSecurityNotification::class, 'handleIpBlocked']);
         Event::listen(AttackDetected::class, [SendSecurityNotification::class, 'handleAttack']);
     }
@@ -117,6 +125,11 @@ class FirewallServiceProvider extends ServiceProvider
             Console\StatusCommand::class,
             Console\PruneCommand::class,
             Console\ResetSettingsCommand::class,
+            Console\SyncFeedsCommand::class,
+            Console\CloudflareSyncCommand::class,
+            Console\UnlockAccountCommand::class,
+            Console\ExportCommand::class,
+            Console\ImportCommand::class,
         ]);
     }
 
@@ -127,6 +140,7 @@ class FirewallServiceProvider extends ServiceProvider
 
         $router->aliasMiddleware('firewall', FirewallMiddleware::class);
         $router->aliasMiddleware('firewall.admin', RestrictToAdminIps::class);
+        $router->aliasMiddleware('firewall.honeypot', Http\Middleware\RequireHoneypot::class);
 
         $kernel = $this->app->make(HttpKernel::class);
 
@@ -147,9 +161,29 @@ class FirewallServiceProvider extends ServiceProvider
         }
     }
 
+    protected function registerBladeDirectives(): void
+    {
+        $this->callAfterResolving('blade.compiler', function ($blade) {
+            $blade->directive('firewallHoneypot', fn () => '<?php echo \\Shieldwall\\Firewall\\Support\\Honeypot::render(); ?>');
+        });
+    }
+
     protected function registerRoutes(): void
     {
-        if (! config('firewall.dashboard.enabled', true) || $this->app->routesAreCached()) {
+        if ($this->app->routesAreCached()) {
+            return;
+        }
+
+        // Package endpoints outside the dashboard: no session, no CSRF.
+        Route::post(trim((string) config('firewall.challenge.path', '_firewall/challenge'), '/'), [Http\Controllers\ChallengeController::class, 'verify'])
+            ->name('firewall.challenge.verify');
+
+        if (config('firewall.metrics.enabled')) {
+            Route::get(trim((string) config('firewall.metrics.path', 'firewall-metrics'), '/'), Http\Controllers\MetricsController::class)
+                ->name('firewall.metrics');
+        }
+
+        if (! config('firewall.dashboard.enabled', true)) {
             return;
         }
 

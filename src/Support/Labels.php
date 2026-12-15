@@ -18,6 +18,14 @@ final class Labels
         'csrf' => 'CSRF',
         'scan' => 'Scanner',
         'blacklist' => 'Blacklisted',
+        'nosql' => 'NoSQL injection',
+        'ssrf' => 'SSRF',
+        'ssti' => 'Template injection',
+        'xxe' => 'XXE',
+        'honeypot' => 'Honeypot',
+        'threat_intel' => 'Threat feed',
+        'account_lockout' => 'Account lockout',
+        'challenge' => 'Challenge',
     ];
 
     public static function type(string $type): string
@@ -31,9 +39,10 @@ final class Labels
     public static function tone(string $type): string
     {
         return match ($type) {
-            'sqli', 'rce', 'php' => 'danger',
-            'xss', 'lfi' => 'warn',
-            'login', 'blacklist', 'scan' => 'violet',
+            'sqli', 'rce', 'php', 'nosql', 'ssti', 'xxe' => 'danger',
+            'xss', 'lfi', 'ssrf' => 'warn',
+            'login', 'blacklist', 'scan', 'honeypot', 'account_lockout' => 'violet',
+            'threat_intel', 'challenge' => 'info',
             'csrf' => 'warn',
             'rate_limit' => 'info',
             default => 'neutral',

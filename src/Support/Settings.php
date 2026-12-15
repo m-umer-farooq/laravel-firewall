@@ -26,6 +26,35 @@ class Settings
         'guards.lfi.enabled' => 'bool',
         'guards.rce.enabled' => 'bool',
         'guards.php.enabled' => 'bool',
+        'guards.nosql.enabled' => 'bool',
+        'guards.ssrf.enabled' => 'bool',
+        'guards.ssti.enabled' => 'bool',
+        'guards.xxe.enabled' => 'bool',
+
+        'guards.honeypot.enabled' => 'bool',
+        'guards.honeypot.ban_on_trap' => 'bool',
+        'guards.honeypot.paths' => 'list',
+        'guards.honeypot.min_seconds' => 'int:0,3600',
+
+        'guards.threat_intel.enabled' => 'bool',
+        'guards.threat_intel.ignore_feeds' => 'list',
+
+        'guards.account_lockout.enabled' => 'bool',
+        'guards.account_lockout.max_attempts' => 'int:1,10000',
+        'guards.account_lockout.decay_minutes' => 'int:1,10080',
+        'guards.account_lockout.lockout_minutes' => 'int:1,10080',
+
+        'challenge.enabled' => 'bool',
+        'challenge.under_attack' => 'bool',
+        'challenge.guards' => 'list',
+        'challenge.difficulty' => 'int:8,28',
+        'challenge.clearance_minutes' => 'int:1,10080',
+
+        'headers.enabled' => 'bool',
+        'headers.csp' => 'string',
+        'headers.csp_report_only' => 'bool',
+        'headers.hsts.enabled' => 'bool',
+        'headers.hsts.include_subdomains' => 'bool',
 
         'guards.bots.enabled' => 'bool',
         'guards.bots.block_empty' => 'bool',

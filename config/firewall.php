@@ -68,6 +68,66 @@ return [
         'rce' => ['enabled' => true],
         'php' => ['enabled' => true],
 
+        // (dashboard) More attack classes: MongoDB-style operator injection
+        // (user[$ne]=1), server-side request forgery (URLs pointing at
+        // localhost, private networks or cloud metadata), server-side
+        // template injection ({{7*7}}, Jinja/Twig/SpEL/Freemarker payloads)
+        // and XML external entities (also scans raw XML request bodies).
+        'nosql' => ['enabled' => true],
+        'ssrf' => ['enabled' => true],
+        'ssti' => ['enabled' => true],
+        'xxe' => ['enabled' => true],
+
+        // (dashboard) Honeypots. Requesting a trap URL bans the IP at once
+        // (no legitimate visitor ever opens them). Add @firewallHoneypot to a
+        // form to include a hidden field that only bots fill in, plus a
+        // signed timestamp that rejects forms submitted in under
+        // "min_seconds". The "firewall.honeypot" route middleware also
+        // rejects submissions that leave the fields out.
+        'honeypot' => [
+            'enabled' => true,
+            'ban_on_trap' => true,
+            'paths' => [
+                'phpinfo.php', 'info.php', 'server-status', '.ds_store', 'backup.zip',
+                'administrator/index.php', 'shell.php', 'wso.php', 'c99.php', 'r57.php',
+            ],
+            'field' => 'hp_website',
+            'time_field' => 'hp_time',
+            'min_seconds' => 2,
+        ],
+
+        // (dashboard) Threat intelligence feeds. Download them with
+        // `php artisan firewall:sync-feeds` (schedule it hourly), then turn
+        // this on. Lookups use a compiled index in the cache store, so tens of
+        // thousands of entries cost microseconds per request. Add any feed
+        // that serves one IP or CIDR per line, or JSON with "ip"/"cidr" keys.
+        'threat_intel' => [
+            'enabled' => false,
+            'ignore_feeds' => [],
+            'timeout' => 30,
+            'feeds' => [
+                'tor' => [
+                    'enabled' => true,
+                    'url' => 'https://check.torproject.org/torbulkexitlist',
+                ],
+                'spamhaus_drop' => [
+                    'enabled' => true,
+                    'url' => 'https://www.spamhaus.org/drop/drop_v4.json',
+                ],
+                'spamhaus_drop_v6' => [
+                    'enabled' => true,
+                    'url' => 'https://www.spamhaus.org/drop/drop_v6.json',
+                ],
+                'abuseipdb' => [
+                    // Needs a free API key from abuseipdb.com.
+                    'enabled' => (bool) env('ABUSEIPDB_API_KEY'),
+                    'url' => 'https://api.abuseipdb.com/api/v2/blacklist',
+                    'headers' => ['Key' => env('ABUSEIPDB_API_KEY'), 'Accept' => 'text/plain'],
+                    'query' => ['confidenceMinimum' => 90],
+                ],
+            ],
+        ],
+
         // (dashboard) Block known scanner / malicious user agents.
         'bots' => [
             'enabled' => true,
@@ -150,6 +210,76 @@ return [
             'max_attempts' => 10,
             'decay_minutes' => 15,
         ],
+
+        // (dashboard) Per-account lockout: after "max_attempts" failed logins
+        // for the same e-mail/username (from any number of IPs), login POSTs
+        // for that account get HTTP 429 for "lockout_minutes". Stops botnets
+        // and credential stuffing that rotate IPs. A successful login resets
+        // the counter; `php artisan firewall:unlock-account` lifts a lock.
+        'account_lockout' => [
+            'enabled' => true,
+            'max_attempts' => 20,
+            'decay_minutes' => 15,
+            'lockout_minutes' => 30,
+            'fields' => ['email', 'username'],
+            'paths' => ['login'],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Browser challenge
+    |--------------------------------------------------------------------------
+    |
+    | (dashboard) Instead of a hard 403, show a proof-of-work page for the
+    | guards listed in "guards". A real browser solves it in about a second
+    | and gets a clearance cookie (bound to its IP and user agent) for
+    | "clearance_minutes". Scripts without JavaScript stay blocked. API and
+    | non-GET requests are still blocked outright.
+    |
+    | "under_attack" challenges every browser page load (like a CDN's
+    | "under attack" mode). Each extra difficulty bit doubles the work.
+    |
+    */
+    'challenge' => [
+        'enabled' => false,
+        'under_attack' => false,
+        'guards' => ['threat_intel', 'country'],
+        'difficulty' => 18,
+        'clearance_minutes' => 60,
+        'path' => '_firewall/challenge',
+        'cookie' => 'firewall_clearance',
+        'view' => 'firewall::challenge',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Security headers
+    |--------------------------------------------------------------------------
+    |
+    | (dashboard) Added to every response that passes through the firewall
+    | middleware. Headers your app already set are never overwritten. Set a
+    | value to null to leave that header out. HSTS is only sent over HTTPS.
+    |
+    */
+    'headers' => [
+        'enabled' => env('FIREWALL_HEADERS', true),
+        'values' => [
+            'X-Content-Type-Options' => 'nosniff',
+            'X-Frame-Options' => 'SAMEORIGIN',
+            'Referrer-Policy' => 'strict-origin-when-cross-origin',
+            'Permissions-Policy' => null, // e.g. 'camera=(), microphone=(), geolocation=()'
+            'Cross-Origin-Opener-Policy' => null, // e.g. 'same-origin'
+        ],
+        'csp' => env('FIREWALL_CSP'),
+        'csp_report_only' => false,
+        'hsts' => [
+            'enabled' => true,
+            'max_age' => 31536000,
+            'include_subdomains' => false,
+            'preload' => false,
+        ],
+        'remove' => ['X-Powered-By'],
     ],
 
     // (dashboard) Automatically blacklist an IP that triggers `attempts`
@@ -251,6 +381,45 @@ return [
     | provider to open it up in production (see README).
     |
     */
+    /*
+    |--------------------------------------------------------------------------
+    | Prometheus metrics
+    |--------------------------------------------------------------------------
+    |
+    | GET /{path} in Prometheus text format. Requires the bearer token, or a
+    | request from one of "allowed_ips". Otherwise the endpoint is a 404.
+    |
+    */
+    'metrics' => [
+        'enabled' => env('FIREWALL_METRICS', false),
+        'path' => env('FIREWALL_METRICS_PATH', 'firewall-metrics'),
+        'token' => env('FIREWALL_METRICS_TOKEN'),
+        'allowed_ips' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Cloudflare edge sync
+    |--------------------------------------------------------------------------
+    |
+    | Mirror the blacklist to Cloudflare IP Access Rules so banned IPs are
+    | stopped at the edge. New blocks are pushed right away (queued); run
+    | `php artisan firewall:cloudflare-sync` every few minutes to remove
+    | unblocked and expired IPs. Create an API token with "Account Firewall
+    | Access Rules: Edit" (or zone "Firewall Services: Edit"). Only rules whose
+    | notes start with [notes_prefix] are managed.
+    |
+    */
+    'cloudflare' => [
+        'enabled' => env('FIREWALL_CLOUDFLARE_ENABLED', false),
+        'api_token' => env('FIREWALL_CLOUDFLARE_TOKEN'),
+        'zone_id' => env('FIREWALL_CLOUDFLARE_ZONE_ID'),
+        'account_id' => env('FIREWALL_CLOUDFLARE_ACCOUNT_ID'),
+        'mode' => 'block', // block | challenge | managed_challenge | js_challenge
+        'notes_prefix' => 'shieldwall',
+        'sync_on_block' => true,
+    ],
+
     'dashboard' => [
         'enabled' => env('FIREWALL_DASHBOARD', true),
         'path' => env('FIREWALL_PATH', 'firewall'),

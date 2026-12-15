@@ -10,6 +10,14 @@
             <h1>IP rules</h1>
             <p>Whitelisted IPs bypass every check. Blacklisted IPs are always blocked. Your IP is <code>{{ $currentIp }}</code>.</p>
         </div>
+        <div class="actions">
+            <a class="btn" href="{{ route('firewall.ips.export') }}">Export rules &amp; settings</a>
+            <form class="inline" method="POST" action="{{ route('firewall.ips.import') }}" enctype="multipart/form-data">
+                @csrf
+                <input type="file" name="file" accept="application/json,.json" required aria-label="Rules file">
+                <button class="btn" type="submit">Import</button>
+            </form>
+        </div>
     </div>
 
     <div class="grid grid-3-1">

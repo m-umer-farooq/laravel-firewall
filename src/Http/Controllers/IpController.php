@@ -9,6 +9,8 @@ use Illuminate\View\View;
 use Shieldwall\Firewall\Firewall;
 use Shieldwall\Firewall\Models\FirewallIp;
 use Shieldwall\Firewall\Support\IpMatcher;
+use Shieldwall\Firewall\Support\RuleTransfer;
+use Symfony\Component\HttpFoundation\Response;
 
 class IpController extends Controller
 {
@@ -79,5 +81,37 @@ class IpController extends Controller
         $firewall->ips()->flush();
 
         return back()->with('firewall.status', "{$rule->ip} removed from the {$rule->type}.");
+    }
+
+    public function export(RuleTransfer $transfer): Response
+    {
+        return response()->json($transfer->export(), 200, [
+            'Content-Disposition' => 'attachment; filename="firewall-rules-'.now()->format('Y-m-d').'.json"',
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    }
+
+    public function import(Request $request, RuleTransfer $transfer, Firewall $firewall): RedirectResponse
+    {
+        $request->validate(['file' => ['required', 'file', 'max:5120']]);
+
+        try {
+            $data = json_decode((string) file_get_contents($request->file('file')->getRealPath()), true, 512, JSON_THROW_ON_ERROR);
+            $result = $transfer->import((array) $data);
+        } catch (\JsonException|\InvalidArgumentException $e) {
+            return back()->with('firewall.error', 'Import failed: '.$e->getMessage());
+        }
+
+        // Never let an import lock the current admin out.
+        if ($firewall->isBlocked((string) $request->ip())) {
+            $firewall->whitelist((string) $request->ip(), 'Kept access after an import');
+        }
+
+        $message = "Imported {$result['ips']} IP rules and {$result['settings']} settings.";
+
+        if ($result['invalid'] !== []) {
+            $message .= ' Skipped invalid entries: '.implode(', ', array_slice($result['invalid'], 0, 10)).'.';
+        }
+
+        return back()->with('firewall.status', $message);
     }
 }
