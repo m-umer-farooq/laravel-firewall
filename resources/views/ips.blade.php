@@ -11,11 +11,11 @@
             <p>Whitelisted IPs bypass every check. Blacklisted IPs are always blocked. Your IP is <code>{{ $currentIp }}</code>.</p>
         </div>
         <div class="actions">
-            <a class="btn" href="{{ route('firewall.ips.export') }}">Export rules &amp; settings</a>
-            <form class="inline" method="POST" action="{{ route('firewall.ips.import') }}" enctype="multipart/form-data">
+            <a class="btn" href="{{ route('firewall.ips.export') }}">@include('firewall::partials.icon', ['name' => 'download', 'size' => 16]) Export rules &amp; settings</a>
+            <form class="import-form" method="POST" action="{{ route('firewall.ips.import') }}" enctype="multipart/form-data">
                 @csrf
                 <input type="file" name="file" accept="application/json,.json" required aria-label="Rules file">
-                <button class="btn" type="submit">Import</button>
+                <button class="btn btn-sm" type="submit">@include('firewall::partials.icon', ['name' => 'upload', 'size' => 14]) Import</button>
             </form>
         </div>
     </div>
@@ -32,7 +32,7 @@
                     <span class="field-label">Search</span>
                     <input type="text" name="q" value="{{ $search }}" placeholder="IP or reason">
                 </label>
-                <div class="actions"><button class="btn" type="submit">Search</button></div>
+                <div class="actions"><button class="btn" type="submit">@include('firewall::partials.icon', ['name' => 'search', 'size' => 15]) Search</button></div>
             </form>
             <div class="table-wrap">
                 <table>
@@ -50,17 +50,17 @@
                     @endforeach
                     @forelse ($rules as $rule)
                         <tr @if ($rule->isExpired()) style="opacity:.55" @endif>
-                            <td class="mono">{{ $rule->ip }}</td>
-                            <td class="truncate" title="{{ $rule->reason }}">{{ $rule->reason ?: '—' }}</td>
+                            <td class="mono nowrap">{{ $rule->ip }}</td>
+                            <td class="truncate" style="max-width: 200px" title="{{ $rule->reason }}">{{ $rule->reason ?: '—' }}</td>
                             <td><span @class(['badge', 'badge-violet' => $rule->source === 'auto', 'badge-neutral' => $rule->source !== 'auto'])>{{ $rule->source }}</span></td>
                             @if ($isBlacklist)<td>{{ number_format($rule->hits) }}</td>@endif
-                            <td class="muted">
+                            <td class="muted nowrap">
                                 @if ($rule->expires_at === null) Never
                                 @elseif ($rule->isExpired()) Expired
-                                @else <span title="{{ $rule->expires_at }}">{{ $rule->expires_at->diffForHumans() }}</span>
+                                @else <span title="{{ $rule->expires_at }}">in {{ $rule->expires_at->diffForHumans(syntax: \Carbon\CarbonInterface::DIFF_ABSOLUTE, short: true) }}</span>
                                 @endif
                             </td>
-                            <td style="text-align:right">
+                            <td class="nowrap" style="text-align:right">
                                 <form class="inline" method="POST" action="{{ route('firewall.ips.destroy', $rule->id) }}" onsubmit="return confirm('Remove {{ $rule->ip }} from the {{ $type }}?')">
                                     @csrf @method('DELETE')
                                     <button class="btn-link" type="submit">Remove</button>
@@ -69,7 +69,7 @@
                         </tr>
                     @empty
                         @if ($static === [])
-                            <tr><td colspan="6" class="empty">No {{ $type }} rules{{ $search !== '' ? ' match your search' : ' yet' }}.</td></tr>
+                            <tr><td colspan="6" class="empty">@include('firewall::partials.icon', ['name' => $isBlacklist ? 'ban' : 'check-circle', 'size' => 28])<strong>No {{ $type }} rules{{ $search !== '' ? ' match your search' : ' yet' }}</strong>Add one with the form on the right.</td></tr>
                         @endif
                     @endforelse
                     </tbody>
@@ -108,7 +108,7 @@
                     <input type="text" name="reason" value="{{ old('reason') }}" maxlength="255" placeholder="e.g. Office network">
                 </label>
                 <div class="actions mt">
-                    <button class="btn btn-primary" type="submit">Add rule</button>
+                    <button class="btn btn-primary" type="submit">@include('firewall::partials.icon', ['name' => 'plus', 'size' => 15]) Add rule</button>
                 </div>
             </form>
 
@@ -119,7 +119,7 @@
                 <input type="hidden" name="ip" value="{{ $currentIp }}">
                 <input type="hidden" name="type" value="whitelist">
                 <input type="hidden" name="reason" value="Added from dashboard (admin)">
-                <button class="btn" type="submit">Whitelist {{ $currentIp }}</button>
+                <button class="btn" type="submit">@include('firewall::partials.icon', ['name' => 'check-circle', 'size' => 15]) Whitelist {{ $currentIp }}</button>
             </form>
         </div>
     </div>

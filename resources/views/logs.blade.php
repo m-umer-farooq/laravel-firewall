@@ -9,7 +9,7 @@
             <p>Every request the firewall flagged, newest first.</p>
         </div>
         <div class="actions">
-            <a class="btn" href="{{ route('firewall.logs.export', array_filter($filters, fn ($v) => $v !== '')) }}">Export CSV</a>
+            <a class="btn" href="{{ route('firewall.logs.export', array_filter($filters, fn ($v) => $v !== '')) }}">@include('firewall::partials.icon', ['name' => 'download', 'size' => 16]) Export CSV</a>
             <form class="inline" method="POST" action="{{ route('firewall.logs.clear') }}" onsubmit="return confirm('Delete log entries older than the retention period?')">
                 @csrf @method('DELETE')
                 <input type="hidden" name="scope" value="expired">
@@ -18,7 +18,7 @@
             <form class="inline" method="POST" action="{{ route('firewall.logs.clear') }}" onsubmit="return confirm('Delete ALL firewall events? This cannot be undone.')">
                 @csrf @method('DELETE')
                 <input type="hidden" name="scope" value="all">
-                <button class="btn btn-danger" type="submit">Clear all</button>
+                <button class="btn btn-danger" type="submit">@include('firewall::partials.icon', ['name' => 'trash', 'size' => 16]) Clear all</button>
             </form>
         </div>
     </div>
@@ -47,7 +47,7 @@
                 </select>
             </label>
             <div class="actions">
-                <button class="btn btn-primary" type="submit">Filter</button>
+                <button class="btn btn-primary" type="submit">@include('firewall::partials.icon', ['name' => 'filter', 'size' => 15]) Filter</button>
                 @if (array_filter($filters, fn ($v) => $v !== ''))
                     <a class="btn" href="{{ route('firewall.logs.index') }}">Reset</a>
                 @endif

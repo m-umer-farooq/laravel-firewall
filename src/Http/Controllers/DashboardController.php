@@ -17,10 +17,15 @@ class DashboardController extends Controller
         $since24h = now()->subDay();
         $since7d = now()->subDays(7);
 
+        $since48h = now()->subDays(2);
+
         $stats = [
             'events_24h' => FirewallLog::query()->where('created_at', '>=', $since24h)->count(),
             'blocked_24h' => FirewallLog::query()->where('created_at', '>=', $since24h)->where('blocked', true)->count(),
+            'events_prev_24h' => FirewallLog::query()->where('created_at', '>=', $since48h)->where('created_at', '<', $since24h)->count(),
+            'blocked_prev_24h' => FirewallLog::query()->where('created_at', '>=', $since48h)->where('created_at', '<', $since24h)->where('blocked', true)->count(),
             'blacklisted' => FirewallIp::query()->blacklist()->active()->count(),
+            'blacklisted_auto' => FirewallIp::query()->blacklist()->active()->where('source', 'auto')->count(),
             'whitelisted' => FirewallIp::query()->whitelist()->active()->count(),
         ];
 
@@ -44,18 +49,19 @@ class DashboardController extends Controller
                 return $row;
             });
 
-        // Events per day for the last 14 days, zero-filled.
+        // Events per day for the last 14 days, zero-filled, split into
+        // blocked and logged-only requests.
         $raw = FirewallLog::query()
             ->where('created_at', '>=', now()->subDays(13)->startOfDay())
-            ->selectRaw('DATE(created_at) as day, COUNT(*) as total')
+            ->selectRaw('DATE(created_at) as day, COUNT(*) as total, SUM(CASE WHEN blocked THEN 1 ELSE 0 END) as blocked_total')
             ->groupBy('day')
-            ->pluck('total', 'day');
+            ->get()
+            ->keyBy('day');
 
-        $daily = collect(range(13, 0))->mapWithKeys(function ($ago) use ($raw) {
-            $day = Carbon::today()->subDays($ago)->toDateString();
+        $days = collect(range(13, 0))->map(fn ($ago) => Carbon::today()->subDays($ago)->toDateString());
 
-            return [$day => (int) ($raw[$day] ?? 0)];
-        });
+        $daily = $days->mapWithKeys(fn ($day) => [$day => (int) ($raw[$day]->total ?? 0)]);
+        $dailyBlocked = $days->mapWithKeys(fn ($day) => [$day => (int) ($raw[$day]->blocked_total ?? 0)]);
 
         $guards = collect($firewall->guards())->map(fn ($guard) => [
             'key' => $guard->key(),
@@ -73,6 +79,7 @@ class DashboardController extends Controller
             'byType' => $byType,
             'topIps' => $topIps,
             'daily' => $daily,
+            'dailyBlocked' => $dailyBlocked,
             'guards' => $guards,
             'recent' => FirewallLog::query()->latest('id')->limit(10)->get(),
         ]);

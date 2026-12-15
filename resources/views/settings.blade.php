@@ -98,7 +98,7 @@ server-status", 'help' => 'One path per line, wildcards allowed. Never list a pa
                     <p class="section-desc">Blocks IPs on public blocklists. Download them with <code>php artisan firewall:sync-feeds</code> and schedule it hourly.</p>
                     @include('firewall::partials.setting-toggle', $common + ['key' => 'guards.threat_intel.enabled', 'label' => 'Block IPs listed in threat feeds', 'help' => 'Add "threat_intel" to the browser challenge guards to challenge instead of block (useful for Tor).'])
                     @if ($feeds !== [])
-                        <table class="table mt">
+                        <div class="table-wrap mt feeds-table"><table class="table">
                             <thead><tr><th>Feed</th><th>Entries</th><th>Last sync</th><th></th></tr></thead>
                             <tbody>
                             @foreach ($feeds as $name => $feed)
@@ -110,7 +110,7 @@ server-status", 'help' => 'One path per line, wildcards allowed. Never list a pa
                                 </tr>
                             @endforeach
                             </tbody>
-                        </table>
+                        </table></div>
                     @endif
                     <div class="mt">
                         @include('firewall::partials.setting-input', $common + ['key' => 'guards.threat_intel.ignore_feeds', 'label' => 'Ignored feeds', 'type' => 'textarea', 'placeholder' => 'tor', 'help' => 'Feed names to download but not block on.'])
@@ -263,16 +263,17 @@ bots", 'help' => 'Guard keys, one per line: threat_intel, country, bots, rate_li
                     </div>
                 </section>
 
-                <div class="savebar">
-                    <span class="muted">Dashboard path, middleware and cache settings live in <code>config/firewall.php</code>.</span>
-                    <button class="btn btn-primary" type="submit">Save settings</button>
+                <div class="savebar" id="fw-savebar">
+                    <span class="muted" data-idle>Dashboard path, middleware and cache settings live in <code>config/firewall.php</code>.</span>
+                    <span class="dirty-note" data-dirty hidden><span class="dot"></span>You have unsaved changes</span>
+                    <button class="btn btn-primary" type="submit">@include('firewall::partials.icon', ['name' => 'check-circle', 'size' => 15]) Save settings</button>
                 </div>
             </form>
 
             <div class="actions mt">
                 <form method="POST" action="{{ route('firewall.settings.test-notification') }}">
                     @csrf
-                    <button class="btn" type="submit">Send test notification</button>
+                    <button class="btn" type="submit">@include('firewall::partials.icon', ['name' => 'bolt', 'size' => 15]) Send test notification</button>
                 </form>
                 <form method="POST" action="{{ route('firewall.settings.reset') }}" onsubmit="return confirm('Discard all dashboard changes and use the config file defaults?')">
                     @csrf
@@ -281,4 +282,40 @@ bots", 'help' => 'Guard keys, one per line: threat_intel, country, bots, rate_li
             </div>
         </div>
     </div>
+
+    @push('firewall-scripts')
+        <script @if ($fwNonce = \Illuminate\Support\Facades\Vite::cspNonce()) nonce="{{ $fwNonce }}" @endif>
+            (function () {
+                // Highlight the section in view in the side navigation.
+                var links = {};
+                document.querySelectorAll('.settings-nav a').forEach(function (a) { links[a.getAttribute('href').slice(1)] = a; });
+                if ('IntersectionObserver' in window) {
+                    var observer = new IntersectionObserver(function (entries) {
+                        entries.forEach(function (entry) {
+                            if (!entry.isIntersecting || !links[entry.target.id]) return;
+                            Object.values(links).forEach(function (a) { a.classList.remove('active'); });
+                            links[entry.target.id].classList.add('active');
+                        });
+                    }, { rootMargin: '-20% 0px -70% 0px' });
+                    document.querySelectorAll('section.card[id]').forEach(function (section) { observer.observe(section); });
+                }
+
+                // Show an "unsaved changes" hint once anything is edited.
+                var bar = document.getElementById('fw-savebar');
+                var form = bar && bar.closest('form');
+                if (!form) return;
+                function dirty() {
+                    bar.classList.add('is-dirty');
+                    bar.querySelector('[data-idle]').hidden = true;
+                    bar.querySelector('[data-dirty]').hidden = false;
+                }
+                form.addEventListener('input', dirty);
+                form.addEventListener('change', dirty);
+                window.addEventListener('beforeunload', function (e) {
+                    if (bar.classList.contains('is-dirty') && !form.dataset.submitting) { e.preventDefault(); e.returnValue = ''; }
+                });
+                form.addEventListener('submit', function () { form.dataset.submitting = '1'; });
+            })();
+        </script>
+    @endpush
 @endsection
