@@ -5,7 +5,7 @@
 @section('content')
     <div class="page-head">
         <div>
-            <p><a href="{{ route('firewall.logs.index') }}">← Events</a></p>
+            <a class="eyebrow" href="{{ route('firewall.logs.index') }}">@include('firewall::partials.icon', ['name' => 'arrow-left', 'size' => 14]) Events</a>
             <h1>Event #{{ $log->id }}</h1>
             <p>{{ $log->description }}</p>
         </div>
@@ -58,7 +58,7 @@
                             <td class="muted"><a href="{{ route('firewall.logs.show', $item->id) }}">{{ $item->created_at?->diffForHumans() }}</a></td>
                         </tr>
                     @empty
-                        <tr><td class="empty">No other events.</td></tr>
+                        <tr><td class="empty">@include('firewall::partials.icon', ['name' => 'inbox', 'size' => 28])<strong>No other events</strong>This IP has not triggered anything else.</td></tr>
                     @endforelse
                     </tbody>
                 </table>

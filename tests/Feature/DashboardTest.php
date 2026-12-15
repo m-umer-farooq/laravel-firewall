@@ -39,6 +39,40 @@ class DashboardTest extends TestCase
         $this->get('/firewall/logs/'.FirewallLog::first()->id)->assertOk()->assertSee('Matched payload');
     }
 
+    public function test_overview_shows_status_trends_and_blocked_split(): void
+    {
+        $this->seedLogs();
+        FirewallLog::create([
+            'ip' => '198.51.100.9', 'type' => 'xss', 'blocked' => false, 'method' => 'GET',
+            'url' => 'http://localhost/test', 'description' => 'Logged only', 'created_at' => now(),
+        ]);
+        FirewallLog::create([
+            'ip' => '198.51.100.9', 'type' => 'xss', 'blocked' => true, 'method' => 'GET',
+            'url' => 'http://localhost/test', 'description' => 'Yesterday', 'created_at' => now()->subHours(30),
+        ]);
+
+        $this->actingAsAdmin();
+
+        $response = $this->get('/firewall')->assertOk()
+            ->assertSee('Your application is protected')
+            ->assertSee('Protection coverage')
+            ->assertSee('data-theme-choice="dark"', false)
+            ->assertSee('67% of events blocked') // 2 of the 3 events in the last 24h
+            ->assertSee('200%'); // 3 events today vs 1 in the previous 24h
+
+        $this->assertSame(2, $response->viewData('dailyBlocked')[now()->toDateString()]);
+        $this->assertSame(3, $response->viewData('daily')[now()->toDateString()]);
+    }
+
+    public function test_overview_reflects_monitor_mode(): void
+    {
+        app(Settings::class)->save(['mode' => 'monitor']);
+
+        $this->actingAsAdmin();
+
+        $this->get('/firewall')->assertOk()->assertSee('Monitor mode: attacks are logged, not blocked');
+    }
+
     public function test_settings_can_be_updated(): void
     {
         $this->actingAsAdmin();
