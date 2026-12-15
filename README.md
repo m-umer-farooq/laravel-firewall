@@ -65,7 +65,7 @@ That's all you need. The middleware is registered **globally**, so it runs befor
 To install the package into an app from a local folder:
 
 ```bash
-composer config repositories.firewall '{"type":"path","url":"../laravel13-firewall"}'
+composer config repositories.firewall '{"type":"path","url":"../laravel-firewall"}'
 composer require m-umer-farooq/laravel-firewall:@dev
 php artisan firewall:install
 ```
